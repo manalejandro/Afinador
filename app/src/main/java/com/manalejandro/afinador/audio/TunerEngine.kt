@@ -28,7 +28,9 @@ class TunerEngine {
     companion object {
         const val SAMPLE_RATE = 44100
         private const val FRAME_SIZE = 2048
-        private const val RMS_GATE = 0.008f
+        // Nylon (classical) strings are quiet at arm's length; keep the gate
+        // low (-48 dBFS) and rely on the confidence threshold to reject noise.
+        private const val RMS_GATE = 0.004f
         private const val MIN_CONFIDENCE = 0.80f
         private const val SILENCE_TIMEOUT_MS = 600L
         private const val MEDIAN_WINDOW = 3

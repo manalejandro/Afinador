@@ -82,4 +82,44 @@ class PitchDetectorTest {
         // 30 Hz is below the supported guitar range.
         assertNull(detector.detect(pluck(30f)))
     }
+
+    /** Nylon-like timbre: strong fundamental, weak harmonics, quiet level. */
+    private fun nylonPluck(frequency: Float, amplitude: Float = 0.02f): FloatArray {
+        val n = (sampleRate * 0.3f).toInt()
+        val harmonicAmps = floatArrayOf(1f, 0.22f, 0.07f, 0.02f)
+        return FloatArray(n) { i ->
+            val t = i.toFloat() / sampleRate
+            var v = 0f
+            for (h in harmonicAmps.indices) {
+                v += harmonicAmps[h] * sin(2.0 * PI * frequency * (h + 1) * t).toFloat()
+            }
+            v * amplitude * Math.exp(-t / 1.2).toFloat()
+        }
+    }
+
+    @Test
+    fun detectsQuietNylonStrings() {
+        // Classical guitar: fundamental-dominant timbre at low level.
+        listOf(82.41f, 110.00f, 146.83f, 196.00f, 246.94f, 329.63f).forEach { f ->
+            val result = detector.detect(nylonPluck(f))
+            assertNotNull("No pitch for nylon $f Hz", result)
+            val errorPercent = Math.abs(result!!.frequency - f) / f * 100f
+            assertTrue("Nylon $f Hz read as ${result.frequency}", errorPercent < 0.5f)
+        }
+    }
+
+    @Test
+    fun reportsCentsOfADetunedString() {
+        // A classical low E gone 30 cents flat must read ~-30 cents, not a new note.
+        val flat = 82.41f * Math.pow(2.0, -30.0 / 1200.0).toFloat()
+        val result = detector.detect(nylonPluck(flat))
+        assertNotNull(result)
+        val midi = com.manalejandro.afinador.music.NoteUtils.nearestMidi(result!!.frequency)
+        assertEquals(40, midi) // still E2
+        val cents = com.manalejandro.afinador.music.NoteUtils.centsOff(
+            result.frequency,
+            com.manalejandro.afinador.music.NoteUtils.midiToFrequency(40),
+        )
+        assertEquals(-30f, cents, 2f)
+    }
 }
