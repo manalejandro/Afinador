@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 108 108">
+  <defs>
+    <linearGradient id="bg" x1="12" y1="8" x2="96" y2="104" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFC94D"/>
+      <stop offset="0.45" stop-color="#FFB300"/>
+      <stop offset="1" stop-color="#E65100"/>
+    </linearGradient>
+    <clipPath id="shape">
+      <rect x="0" y="0" width="108" height="108" rx="19.4"/>
+    </clipPath>
+  </defs>
+  <g clip-path="url(#shape)">
+    <rect x="0" y="0" width="108" height="108" fill="url(#bg)"/>
+    <g fill="none" stroke="#FFFFFF" stroke-linecap="round">
+      <!-- Tuning fork -->
+      <path d="M46,30 L46,51 A8,8 0 0 0 62,51 L62,30" stroke-width="5.5"/>
+      <path d="M54,59 L54,77" stroke-width="5.5"/>
+      <!-- Sound waves -->
+      <path d="M36,38 Q30,47 36,56" stroke-width="3.5" opacity="0.9"/>
+      <path d="M29,33 Q20,47 29,61" stroke-width="3.5" opacity="0.55"/>
+      <path d="M72,38 Q78,47 72,56" stroke-width="3.5" opacity="0.9"/>
+      <path d="M79,33 Q88,47 79,61" stroke-width="3.5" opacity="0.55"/>
+    </g>
+  </g>
+</svg>
