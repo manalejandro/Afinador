@@ -40,6 +40,7 @@ recorded, stored, or uploaded.
 - 🌗 **Warm amber & walnut theme** — light and dark, edge-to-edge, no ads, no
   tracking, no network permission.
 - 💾 Remembers your tuning, mode and calibration between sessions.
+- 🔆 Screen stays awake while the app is in use (no mid-string lock).
 
 ## Screenshots
 

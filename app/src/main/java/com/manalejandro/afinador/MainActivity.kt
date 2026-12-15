@@ -1,6 +1,7 @@
 package com.manalejandro.afinador
 
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -25,11 +26,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // Keep the display awake while tuning so the screen never locks
+        // mid-string. Cleared in onPause; no wake-lock permission needed.
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         viewModel.onScreenVisible()
     }
 
     override fun onPause() {
         viewModel.onScreenHidden()
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         super.onPause()
     }
 }
