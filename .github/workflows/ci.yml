@@ -21,6 +21,11 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The action's default includes the retired "tools" package,
+          # which makes sdkmanager exit 1. platform-tools is enough;
+          # AGP auto-downloads the platform/build-tools it needs.
+          packages: 'platform-tools'
 
       - name: Accept SDK licenses
         run: yes | sdkmanager --licenses > /dev/null || true
