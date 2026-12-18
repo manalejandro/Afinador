@@ -94,6 +94,20 @@ fun TunerScreen(viewModel: TunerViewModel) {
                     )
                 },
                 actions = {
+                    TextButton(onClick = { showSettings = true }) {
+                        Text(
+                            text = stringResource(
+                                R.string.a4_chip,
+                                state.a4.roundToInt(),
+                            ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (state.a4.roundToInt() != NoteUtils.DEFAULT_A4.toInt()) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
                     IconButton(onClick = { viewModel.playReference() }) {
                         Icon(
                             painter = painterResource(R.drawable.ic_play),
@@ -310,6 +324,15 @@ private fun NoteDisplay(state: TunerUiState) {
                 style = MaterialTheme.typography.titleMedium,
                 color = if (detected.inTune) TunerGreen else MaterialTheme.colorScheme.primary,
             )
+            detected.suggestionLabel?.let { other ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = stringResource(R.string.manual_suggestion, other),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
+            }
         } else {
             Text(
                 text = stringResource(R.string.listening),

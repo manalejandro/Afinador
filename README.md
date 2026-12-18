@@ -31,11 +31,14 @@ recorded, stored, or uploaded.
   (Drop D, D2).
 - 🎸 **Six tunings** — Standard, Drop D, Half Step Down, Open G, Open D and
   DADGAD.
-- 🔄 **Auto & Manual modes** — Auto detects any note chromatically; Manual
-  locks onto one string so you can tune string-by-string.
+- 🔄 **Auto & Manual modes** — Auto recognises which string you plucked
+  (octave-folded when a pickup/mic emphasises a harmonic) and shows that
+  string's target, like a hardware tuner. Manual locks onto one string; if you
+  play a different one, the app tells you.
 - 🔊 **Reference tones** — tap any string button (or the play button) to hear a
   synthesized plucked-string tone for tuning by ear.
-- 🎚️ **A4 calibration** — adjustable reference pitch from 430 to 450 Hz.
+- 🎚️ **A4 calibration** — adjustable reference pitch from 430 to 450 Hz,
+  always visible in the header (amber when it isn't 440).
 - 📊 **Cents gauge** — ±50 cents needle with a green "in tune" zone (±5 cents)
   and clear *too low / too high* guidance.
 - 🌗 **Warm amber & walnut theme** — light and dark, edge-to-edge, no ads, no
@@ -96,7 +99,10 @@ Microphone (44.1 kHz mono, float or 16-bit; unprocessed source when available)
         │            search limited to 70 Hz – 1.5 kHz, so mains hum
         │            (50/60 Hz) can never be mistaken for a note
         ▼
-  median smoothing ──► note hysteresis (±15 cents) ──► cents mapping
+  multi-period refinement ──► median smoothing
+        │
+        ▼
+  string matcher (auto) / manual target + ±15 cent note hysteresis
         │
         ▼
   Compose UI (needle gauge)
@@ -108,9 +114,17 @@ Microphone (44.1 kHz mono, float or 16-bit; unprocessed source when available)
   and parabolic interpolation for sub-sample precision. Frames are 4096
   samples (~93 ms at 44.1 kHz), enough periods of the low E2 for a stable
   estimate, and the difference function is only evaluated up to the longest
-  guitar period, keeping it at ~1 ms per frame. Implemented in pure Kotlin
-  (`audio/PitchDetector.kt`) and covered by JVM unit tests with nylon/steel
-  plucked-string signals, background noise, mains hum and detuned strings.
+  guitar period, keeping it at ~4 ms per frame. Real strings are slightly
+  inharmonic, so the estimate is refined over 2-6 cycles (later difference
+  minima divided by their cycle count) before it reaches the UI. Implemented
+  in pure Kotlin (`audio/PitchDetector.kt`) and covered by JVM unit tests with
+  nylon/steel plucked-string signals, Karplus-Strong strings cross-checked
+  against an independent autocorrelation reference, background noise, mains
+  hum and detuned strings.
+- **String matching**: `music/TuningMatcher.kt` maps the reading onto the
+  nearest string, folding octave-high readings (weak fundamental) back onto
+  the string that produced them, so auto mode always shows the string you are
+  actually playing.
 - **Stability**: a median filter over the last estimates plus a ±15 cent note
   hysteresis (`music/NoteStabilizer.kt`) prevent the needle and note name from
   flickering between neighbouring semitones.

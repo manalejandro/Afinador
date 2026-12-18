@@ -10,6 +10,7 @@ import com.manalejandro.afinador.music.GuitarString
 import com.manalejandro.afinador.music.NoteStabilizer
 import com.manalejandro.afinador.music.NoteUtils
 import com.manalejandro.afinador.music.Tuning
+import com.manalejandro.afinador.music.TuningMatcher
 import com.manalejandro.afinador.music.Tunings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -27,6 +28,8 @@ data class DetectedNote(
     val cents: Float,
     val inTune: Boolean,
     val stringIndex: Int?,
+    /** In manual mode: the string the user seems to be playing, if different. */
+    val suggestionLabel: String? = null,
 )
 
 data class TunerUiState(
@@ -52,11 +55,9 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
     private val settings = MutableStateFlow(
         Settings(
             tuning = Tunings.byId(prefs.getString(KEY_TUNING, null) ?: Tunings.STANDARD.id),
-            mode = if (prefs.getString(KEY_MODE, null) == TunerMode.MANUAL.name) {
-                TunerMode.MANUAL
-            } else {
-                TunerMode.AUTO
-            },
+            // Always start in Auto: a leftover Manual target is the number one
+            // reason a tuner looks "way off" when comparing apps.
+            mode = TunerMode.AUTO,
             selectedStringIndex = prefs.getInt(KEY_STRING, 0).coerceIn(0, 5),
             a4 = prefs.getFloat(KEY_A4, NoteUtils.DEFAULT_A4),
         )
@@ -89,31 +90,57 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
         )
 
     private fun mapPitch(frequency: Float, s: Settings): DetectedNote {
-        val nearestStringIndex = s.tuning.strings.indices.minByOrNull { i ->
-            abs(NoteUtils.centsOff(frequency, s.tuning.strings[i].frequency(s.a4)))
-        }
         return when (s.mode) {
             TunerMode.AUTO -> {
-                val midi = noteStabilizer.midiFor(frequency, s.a4)
-                val target = NoteUtils.midiToFrequency(midi, s.a4)
-                val cents = NoteUtils.centsOff(frequency, target)
-                DetectedNote(
-                    label = NoteUtils.noteLabel(midi),
-                    frequency = frequency,
-                    cents = cents,
-                    inTune = abs(cents) <= NoteUtils.IN_TUNE_CENTS,
-                    stringIndex = nearestStringIndex,
-                )
+                // String-aware auto mode: show the string being played, like a
+                // guitar tuner, instead of the nearest chromatic note. Falls
+                // back to chromatic for notes outside every string.
+                val match = TuningMatcher.match(frequency, s.tuning, s.a4)
+                if (match != null) {
+                    noteStabilizer.reset()
+                    val string = s.tuning.strings[match.index]
+                    DetectedNote(
+                        label = string.label,
+                        frequency = frequency,
+                        cents = match.cents,
+                        inTune = abs(match.cents) <= NoteUtils.IN_TUNE_CENTS,
+                        stringIndex = match.index,
+                    )
+                } else {
+                    val midi = noteStabilizer.midiFor(frequency, s.a4)
+                    val target = NoteUtils.midiToFrequency(midi, s.a4)
+                    val cents = NoteUtils.centsOff(frequency, target)
+                    DetectedNote(
+                        label = NoteUtils.noteLabel(midi),
+                        frequency = frequency,
+                        cents = cents,
+                        inTune = abs(cents) <= NoteUtils.IN_TUNE_CENTS,
+                        stringIndex = null,
+                    )
+                }
             }
             TunerMode.MANUAL -> {
                 val string = s.tuning.strings[s.selectedStringIndex]
                 val cents = NoteUtils.centsOff(frequency, string.frequency(s.a4))
+                // If the user is clearly playing another string, say so instead
+                // of showing a huge deviation against the selected target.
+                val other = TuningMatcher.match(frequency, s.tuning, s.a4)
+                val suggestion = if (
+                    other != null &&
+                    other.index != s.selectedStringIndex &&
+                    abs(other.cents) <= 35f
+                ) {
+                    s.tuning.strings[other.index].label
+                } else {
+                    null
+                }
                 DetectedNote(
                     label = string.label,
                     frequency = frequency,
                     cents = cents,
                     inTune = abs(cents) <= NoteUtils.IN_TUNE_CENTS,
                     stringIndex = s.selectedStringIndex,
+                    suggestionLabel = suggestion,
                 )
             }
         }
@@ -142,7 +169,6 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setMode(mode: TunerMode) {
         settings.value = settings.value.copy(mode = mode)
-        prefs.edit().putString(KEY_MODE, mode.name).apply()
     }
 
     /** Targets a string (switches to manual mode) and plays its reference tone. */
@@ -150,10 +176,9 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
         val s = settings.value
         if (index !in s.tuning.strings.indices) return
         settings.value = s.copy(selectedStringIndex = index, mode = TunerMode.MANUAL)
-        prefs.edit()
-            .putInt(KEY_STRING, index)
-            .putString(KEY_MODE, TunerMode.MANUAL.name)
-            .apply()
+        // Only the target is remembered; the mode is not, so the app always
+        // starts in Auto on the next launch.
+        prefs.edit().putInt(KEY_STRING, index).apply()
         playReference(s.tuning.strings[index])
     }
 
@@ -188,7 +213,6 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
         const val MIN_A4 = 430f
         const val MAX_A4 = 450f
         private const val KEY_TUNING = "tuning"
-        private const val KEY_MODE = "mode"
         private const val KEY_STRING = "string"
         private const val KEY_A4 = "a4"
     }

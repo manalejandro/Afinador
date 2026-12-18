@@ -80,4 +80,86 @@ class EndToEndTuningTest {
         val cents = NoteUtils.centsOff(reading!!, NoteUtils.midiToFrequency(45))
         assertTrue("Expected in-tune reading, got $cents cents", Math.abs(cents) <= 5f)
     }
+
+    /** Karplus-Strong plucked string with a noisy excitation and decay. */
+    private fun karplusStrong(nominal: Float, seconds: Float = 2f): FloatArray {
+        val total = (fs * seconds).toInt()
+        val delay = Math.round(fs / nominal)
+        val random = java.util.Random(nominal.toLong())
+        val buffer = FloatArray(delay) { random.nextFloat() * 2f - 1f }
+        val out = FloatArray(total)
+        var index = 0
+        for (i in 0 until total) {
+            val current = buffer[index]
+            val next = buffer[(index + 1) % delay]
+            out[i] = current
+            buffer[index] = 0.5f * (current + next) * 0.998f
+            index = (index + 1) % delay
+        }
+        return out
+    }
+
+    /**
+     * Independent reference pitch for a synthesized string: normalized
+     * autocorrelation restricted to ±100 cents around the nominal, with
+     * parabolic interpolation. Used to check the detector against the signal's
+     * own pitch (the Karplus-Strong delay line is a few cents off nominal).
+     */
+    private fun referencePitch(x: FloatArray, approx: Float): Float {
+        val minLag = (fs / (approx * 1.06f)).toInt()
+        val maxLag = (fs / (approx * 0.94f)).toInt()
+        val w = x.size - maxLag
+
+        fun corr(lag: Int): Float {
+            var s = 0.0
+            var a = 0.0
+            var b = 0.0
+            for (i in 0 until w) {
+                a += x[i] * x[i]
+                b += x[i + lag] * x[i + lag]
+                s += x[i] * x[i + lag]
+            }
+            val denom = Math.sqrt(a * b)
+            return if (denom > 0) (s / denom).toFloat() else 0f
+        }
+
+        var bestLag = minLag
+        var best = -1f
+        for (lag in minLag..maxLag) {
+            val v = corr(lag)
+            if (v > best) {
+                best = v
+                bestLag = lag
+            }
+        }
+        val y0 = corr(bestLag - 1)
+        val y1 = corr(bestLag)
+        val y2 = corr(bestLag + 1)
+        val denom = 2f * (2f * y1 - y2 - y0)
+        val refined = if (Math.abs(denom) < 1e-6f) bestLag.toFloat()
+        else bestLag + (y2 - y0) / denom
+        return fs / refined
+    }
+
+    @Test
+    fun readsKarplusStrongStringsWithinTwoCentsOfTheirRealPitch() {
+        for (midi in listOf(40, 45, 50, 55, 59, 64)) {
+            val nominal = NoteUtils.midiToFrequency(midi)
+            val signal = karplusStrong(nominal)
+            val readings = listOf(4410, 13230, 22050).mapNotNull { offset ->
+                detector.detect(signal.copyOfRange(offset, offset + frame))?.frequency
+            }
+            assertTrue("Too few readings for MIDI $midi", readings.size >= 2)
+            val median = readings.sorted()[readings.size / 2]
+
+            val segment = signal.copyOfRange(22050, 22050 + 16384)
+            val reference = referencePitch(segment, nominal)
+            val cents = NoteUtils.centsOff(median, reference)
+            assertTrue(
+                "MIDI $midi: detector ${median} Hz vs reference ${reference} Hz ($cents cents)",
+                Math.abs(cents) <= 2f,
+            )
+            assertEquals("Wrong note for MIDI $midi", midi, NoteStabilizer().midiFor(median))
+        }
+    }
 }

@@ -57,10 +57,15 @@ class PitchDetector(
         val half = signal.size / 2
         val maxLag = minOf(maxTau, half - 2)
         if (maxLag <= minTau + 2) return null
+        // Up to three guitar periods are evaluated: the threshold search only
+        // looks at the first octave-wide span, but multiples of the period let
+        // us refine the estimate over several cycles (real strings are slightly
+        // inharmonic, so a single-cycle parabola is a few cents off).
+        val analysisLag = minOf(maxLag * 3, half - 2, sampleRate / 20)
 
         // 1. Difference function.
-        val diff = FloatArray(maxLag + 1)
-        for (tau in 1..maxLag) {
+        val diff = FloatArray(analysisLag + 1)
+        for (tau in 1..analysisLag) {
             var sum = 0f
             for (i in 0 until half) {
                 val d = signal[i] - signal[i + tau]
@@ -70,10 +75,10 @@ class PitchDetector(
         }
 
         // 2. Cumulative mean normalized difference.
-        val cmnd = FloatArray(maxLag + 1)
+        val cmnd = FloatArray(analysisLag + 1)
         cmnd[0] = 1f
         var runningSum = 0f
-        for (tau in 1..maxLag) {
+        for (tau in 1..analysisLag) {
             runningSum += diff[tau]
             cmnd[tau] = if (runningSum > 0f) diff[tau] * tau / runningSum else 1f
         }
@@ -99,11 +104,46 @@ class PitchDetector(
         val betterTau = parabolicMinimum(diff, tauEst)
         if (betterTau <= 0f) return null
 
-        val frequency = sampleRate / betterTau
+        // 5. Multi-period refinement: average the estimate over 2-6 cycles by
+        //    locating the later dips and dividing by their cycle count.
+        val refinedTau = refinePeriod(diff, betterTau, analysisLag)
+
+        val frequency = sampleRate / refinedTau
         if (frequency < MIN_FREQUENCY || frequency > MAX_FREQUENCY) return null
 
         val confidence = (1f - cmnd[tauEst]).coerceIn(0f, 1f)
         return PitchResult(frequency, confidence)
+    }
+
+    /**
+     * Looks for the difference-function minima at 2×, 3×… the detected period
+     * and averages the result. The dip at cycle k is k times more sensitive to
+     * sub-sample timing, so dividing its interpolated position by k removes
+     * most of the bias caused by string inharmonicity or noise.
+     */
+    private fun refinePeriod(diff: FloatArray, initial: Float, limit: Int): Float {
+        var period = initial
+        var best = initial
+        var k = 2
+        while (k <= 8) {
+            val center = Math.round(k * period).toInt()
+            if (center + 2 >= limit) break
+            val radius = maxOf(2, Math.round(center * 0.004f))
+            val lo = maxOf(1, center - radius)
+            val hi = minOf(limit - 1, center + radius)
+
+            var minIndex = lo
+            for (t in lo..hi) if (diff[t] < diff[minIndex]) minIndex = t
+            if (minIndex > lo && minIndex < hi) {
+                val candidate = parabolicMinimum(diff, minIndex) / k
+                if (abs(candidate - initial) < initial * 0.03f) {
+                    best = candidate
+                    period = candidate
+                }
+            }
+            k++
+        }
+        return best
     }
 
     /**

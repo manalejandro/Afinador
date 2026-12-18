@@ -1,5 +1,7 @@
 <resources>
     <string name="app_name">Afinador</string>
+    <string name="a4_chip">A4 %1$d</string>
+    <string name="manual_suggestion">That\'s the %1$s string — switch to Auto or tap it</string>
     <string name="settings">Settings</string>
     <string name="play_reference_tone">Play reference tone</string>
     <string name="mode_auto">Auto</string>
