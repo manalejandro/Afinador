@@ -122,4 +122,85 @@ class PitchDetectorTest {
         )
         assertEquals(-30f, cents, 2f)
     }
+
+    /** Rich steel-string timbre: 12 harmonics with per-harmonic decay. */
+    private fun realisticPluck(frequency: Float, noise: Float = 0f): FloatArray {
+        val random = java.util.Random(7)
+        val n = (sampleRate * 0.25f).toInt()
+        return FloatArray(n) { i ->
+            val t = i.toFloat() / sampleRate
+            var v = 0f
+            for (h in 1..12) {
+                if (frequency * h > sampleRate / 2f) break
+                val amp = 1f / h * Math.exp(-t * h * 0.6).toFloat()
+                v += amp * sin(2.0 * PI * frequency * h * t).toFloat()
+            }
+            v * 0.15f + (random.nextFloat() * 2f - 1f) * noise
+        }
+    }
+
+    @Test
+    fun detectsAllStringsWithRealisticTimbre() {
+        listOf(82.41f, 110.00f, 146.83f, 196.00f, 246.94f, 329.63f).forEach { f ->
+            val result = detector.detect(realisticPluck(f))
+            assertNotNull("No pitch for realistic $f Hz", result)
+            val errorPercent = Math.abs(result!!.frequency - f) / f * 100f
+            assertTrue("$f Hz read as ${result.frequency}", errorPercent < 0.5f)
+        }
+    }
+
+    @Test
+    fun detectsThroughBackgroundNoise() {
+        // ~12 dB SNR: a phone microphone in a normal room.
+        val f = 146.83f // D3
+        val result = detector.detect(realisticPluck(f, noise = 0.04f))
+        assertNotNull(result)
+        val errorPercent = Math.abs(result!!.frequency - f) / f * 100f
+        assertTrue("Noisy D3 read as ${result.frequency}", errorPercent < 1f)
+    }
+
+    @Test
+    fun detectsThroughMainsHum() {
+        // 60 Hz hum must not win over the string (range starts at 70 Hz).
+        val f = 110.00f // A2
+        val signal = realisticPluck(f)
+        val random = java.util.Random(11)
+        for (i in signal.indices) {
+            val t = i.toFloat() / sampleRate
+            signal[i] += 0.01f * sin(2.0 * PI * 60.0 * t).toFloat() +
+                (random.nextFloat() * 2f - 1f) * 0.002f
+        }
+        val result = detector.detect(signal)
+        assertNotNull(result)
+        val errorPercent = Math.abs(result!!.frequency - f) / f * 100f
+        assertTrue("Hum test read as ${result.frequency}", errorPercent < 1f)
+    }
+
+    @Test
+    fun accuracyWithinOneCentOnStableTone() {
+        val result = detector.detect(realisticPluck(196.00f))
+        assertNotNull(result)
+        val cents = com.manalejandro.afinador.music.NoteUtils.centsOff(
+            result!!.frequency,
+            196.00f,
+        )
+        assertTrue("Off by $cents cents", Math.abs(cents) < 1f)
+    }
+
+    @Test
+    fun detectsDetunedStringsAcrossTheRange() {
+        // 25 cents sharp and flat on every string must read within 1 %.
+        listOf(82.41f, 110.00f, 146.83f, 196.00f, 246.94f, 329.63f).forEach { f ->
+            for (cents in listOf(-25f, 25f)) {
+                val detuned = f * Math.pow(2.0, cents / 1200.0).toFloat()
+                val result = detector.detect(realisticPluck(detuned))
+                assertNotNull("No pitch for $f Hz $cents cents", result)
+                val errorPercent = Math.abs(result!!.frequency - detuned) / detuned * 100f
+                assertTrue(
+                    "Detuned $f Hz $cents cents read as ${result.frequency}",
+                    errorPercent < 1f,
+                )
+            }
+        }
+    }
 }

@@ -7,6 +7,7 @@ import androidx.lifecycle.viewModelScope
 import com.manalejandro.afinador.audio.TonePlayer
 import com.manalejandro.afinador.audio.TunerEngine
 import com.manalejandro.afinador.music.GuitarString
+import com.manalejandro.afinador.music.NoteStabilizer
 import com.manalejandro.afinador.music.NoteUtils
 import com.manalejandro.afinador.music.Tuning
 import com.manalejandro.afinador.music.Tunings
@@ -45,6 +46,9 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
     private val engine = TunerEngine()
     private val tonePlayer = TonePlayer()
 
+    /** Keeps the chromatic note from flickering around semitone boundaries. */
+    private val noteStabilizer = NoteStabilizer()
+
     private val settings = MutableStateFlow(
         Settings(
             tuning = Tunings.byId(prefs.getString(KEY_TUNING, null) ?: Tunings.STANDARD.id),
@@ -68,6 +72,7 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
 
     val uiState: StateFlow<TunerUiState> =
         combine(settings, permission, engine.pitch) { s, granted, pitch ->
+            if (pitch == null) noteStabilizer.reset()
             TunerUiState(
                 hasPermission = granted,
                 listening = granted && engine.isRunning,
@@ -89,7 +94,7 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
         }
         return when (s.mode) {
             TunerMode.AUTO -> {
-                val midi = NoteUtils.nearestMidi(frequency, s.a4)
+                val midi = noteStabilizer.midiFor(frequency, s.a4)
                 val target = NoteUtils.midiToFrequency(midi, s.a4)
                 val cents = NoteUtils.centsOff(frequency, target)
                 DetectedNote(

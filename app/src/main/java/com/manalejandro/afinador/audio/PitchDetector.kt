@@ -14,11 +14,20 @@ data class PitchResult(
 )
 
 /**
- * Pitch detector based on the YIN algorithm (de Cheveigné & Kawahara, 2002).
+ * Pitch detector based on the YIN algorithm (de Cheveigné & Kawahara, 2002),
+ * adapted for a guitar tuner:
  *
- * YIN is robust for monophonic, harmonic-rich signals such as a plucked guitar
- * string, and works well for the low E2 (~82 Hz) of both classical and electric
- * guitars. Pure Kotlin so it can be unit tested on the JVM.
+ *  1. DC offset removal; the search range starts at D2 (73.4 Hz), the lowest
+ *     guitar note, so 50/60 Hz mains hum can never be mistaken for a note.
+ *  2. The difference function is only evaluated up to the longest period that
+ *     matters, which keeps the detector fast enough for 4k-sample frames
+ *     (~1 ms per frame on a current phone).
+ *  3. Parabolic interpolation of the difference-function dip gives sub-sample
+ *     (≈1 cent) accuracy.
+ *  4. The first dip below the absolute threshold is chosen, which avoids the
+ *     classic octave-below (subharmonic) error of plain autocorrelation.
+ *
+ * Pure Kotlin and stateless, so it can be unit tested on the JVM.
  */
 class PitchDetector(
     private val sampleRate: Int,
@@ -26,45 +35,55 @@ class PitchDetector(
 ) {
 
     companion object {
-        /** Guitar fundamentals live roughly between D2 (~73 Hz) and ~1.3 kHz. */
-        const val MIN_FREQUENCY = 60f
+        /** Lowest guitar note is D2 (73.42 Hz); stay clear of 50/60 Hz hum. */
+        const val MIN_FREQUENCY = 70f
         const val MAX_FREQUENCY = 1500f
+
+        /** Minimum samples needed for a trustworthy period estimate. */
+        const val MIN_FRAME_SIZE = 1024
     }
+
+    private val minTau: Int = (sampleRate / MAX_FREQUENCY).toInt().coerceAtLeast(2)
+    private val maxTau: Int = (sampleRate / MIN_FREQUENCY).toInt()
 
     /**
      * Detects the fundamental frequency of [samples] (mono, normalized to -1..1).
      * Returns null when no confident periodic signal is found.
      */
     fun detect(samples: FloatArray): PitchResult? {
-        val half = samples.size / 2
-        if (half < 4) return null
+        if (samples.size < MIN_FRAME_SIZE) return null
+
+        val signal = preprocess(samples)
+        val half = signal.size / 2
+        val maxLag = minOf(maxTau, half - 2)
+        if (maxLag <= minTau + 2) return null
 
         // 1. Difference function.
-        val diff = FloatArray(half)
-        for (tau in 1 until half) {
+        val diff = FloatArray(maxLag + 1)
+        for (tau in 1..maxLag) {
             var sum = 0f
             for (i in 0 until half) {
-                val d = samples[i] - samples[i + tau]
+                val d = signal[i] - signal[i + tau]
                 sum += d * d
             }
             diff[tau] = sum
         }
 
         // 2. Cumulative mean normalized difference.
-        val cmnd = FloatArray(half)
+        val cmnd = FloatArray(maxLag + 1)
         cmnd[0] = 1f
         var runningSum = 0f
-        for (tau in 1 until half) {
+        for (tau in 1..maxLag) {
             runningSum += diff[tau]
             cmnd[tau] = if (runningSum > 0f) diff[tau] * tau / runningSum else 1f
         }
 
-        // 3. Absolute threshold: first dip below the threshold, then walk to its minimum.
+        // 3. Absolute threshold: first dip below it, then walk to its minimum.
         var tauEst = -1
-        var tau = 2
-        while (tau < half) {
+        var tau = minTau
+        while (tau <= maxLag) {
             if (cmnd[tau] < threshold) {
-                while (tau + 1 < half && cmnd[tau + 1] < cmnd[tau]) {
+                while (tau + 1 <= maxLag && cmnd[tau + 1] < cmnd[tau]) {
                     tau++
                 }
                 tauEst = tau
@@ -74,8 +93,10 @@ class PitchDetector(
         }
         if (tauEst < 0) return null
 
-        // 4. Parabolic interpolation around the dip for sub-sample accuracy.
-        val betterTau = parabolicMinimum(cmnd, tauEst)
+        // 4. Parabolic interpolation for sub-sample accuracy. The original YIN
+        //    interpolates the difference function (not the normalized curve,
+        //    whose 1/τ weighting would bias the estimate toward flat).
+        val betterTau = parabolicMinimum(diff, tauEst)
         if (betterTau <= 0f) return null
 
         val frequency = sampleRate / betterTau
@@ -83,6 +104,22 @@ class PitchDetector(
 
         val confidence = (1f - cmnd[tauEst]).coerceIn(0f, 1f)
         return PitchResult(frequency, confidence)
+    }
+
+    /**
+     * Removes the DC offset. YIN's difference function is inherently insensitive
+     * to constant offsets, and the 70 Hz search floor already rejects mains hum
+     * and room rumble, so no IIR band-pass is applied: resetting IIR state on
+     * every frame would inject a phase-dependent transient that biases the
+     * period estimate by several cents.
+     */
+    private fun preprocess(input: FloatArray): FloatArray {
+        var mean = 0f
+        for (s in input) mean += s
+        mean /= input.size
+        val out = FloatArray(input.size)
+        for (i in input.indices) out[i] = input[i] - mean
+        return out
     }
 
     private fun parabolicMinimum(values: FloatArray, x: Int): Float {

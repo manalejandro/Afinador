@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.util.Log
+import com.manalejandro.afinador.BuildConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -14,7 +16,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
@@ -22,21 +23,39 @@ import kotlin.math.sqrt
  *
  * Emits null while there is no confident signal (silence / noise), so the UI can
  * fall back to a "listening" state.
+ *
+ * Real devices differ a lot in what `AudioRecord` accepts: sample rate, PCM
+ * float support and the raw "unprocessed" source are all optional. The engine
+ * probes combinations until one initializes, like commercial tuners do, so it
+ * works on cheap phones as well as flagships.
  */
 class TunerEngine {
 
     companion object {
-        const val SAMPLE_RATE = 44100
-        private const val FRAME_SIZE = 2048
+        private const val TAG = "TunerEngine"
+
+        /**
+         * 4096 samples ≈ 93 ms at 44.1 kHz: enough periods of the low E2
+         * (~4) for a stable estimate, still responsive enough for a tuner.
+         */
+        private const val FRAME_SIZE = 4096
+        private val CANDIDATE_RATES = intArrayOf(44100, 48000, 22050)
+
         // Nylon (classical) strings are quiet at arm's length; keep the gate
-        // low (-48 dBFS) and rely on the confidence threshold to reject noise.
-        private const val RMS_GATE = 0.004f
-        private const val MIN_CONFIDENCE = 0.80f
-        private const val SILENCE_TIMEOUT_MS = 600L
+        // low (-50 dBFS) and rely on the confidence threshold to reject noise.
+        private const val RMS_GATE = 0.003f
+        private const val MIN_CONFIDENCE = 0.75f
+
+        /** Hold the last note briefly so the needle does not blink between plucks. */
+        private const val SILENCE_TIMEOUT_MS = 1200L
         private const val MEDIAN_WINDOW = 3
     }
 
-    private val detector = PitchDetector(SAMPLE_RATE)
+    private data class Capture(
+        val record: AudioRecord,
+        val sampleRate: Int,
+        val floatRead: Boolean,
+    )
 
     private val _pitch = MutableStateFlow<PitchResult?>(null)
     val pitch: StateFlow<PitchResult?> = _pitch.asStateFlow()
@@ -50,41 +69,21 @@ class TunerEngine {
      * Starts recording. Requires the RECORD_AUDIO permission to be granted.
      * Safe to call repeatedly; a no-op while already running.
      */
-    @SuppressLint("MissingPermission")
     fun start(scope: CoroutineScope) {
         if (isRunning) return
         job = scope.launch(Dispatchers.IO) {
-            val minBuffer = AudioRecord.getMinBufferSize(
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_FLOAT,
-            )
-            if (minBuffer <= 0) return@launch
-
-            val record = AudioRecord(
-                MediaRecorder.AudioSource.MIC,
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_FLOAT,
-                maxOf(minBuffer * 2, FRAME_SIZE * 4),
-            )
-            if (record.state != AudioRecord.STATE_INITIALIZED) {
-                record.release()
-                return@launch
-            }
+            val capture = openCapture() ?: return@launch
+            val record = capture.record
+            val detector = PitchDetector(capture.sampleRate)
 
             val frame = FloatArray(FRAME_SIZE)
+            val shortBuffer = ShortArray(FRAME_SIZE)
             val recent = ArrayDeque<Float>(MEDIAN_WINDOW)
 
             try {
                 record.startRecording()
                 while (currentCoroutineContext().isActive) {
-                    var read = 0
-                    while (read < FRAME_SIZE && currentCoroutineContext().isActive) {
-                        val n = record.read(frame, read, FRAME_SIZE - read, AudioRecord.READ_BLOCKING)
-                        if (n <= 0) break
-                        read += n
-                    }
+                    val read = readFrame(capture, frame, shortBuffer)
                     if (read < FRAME_SIZE) {
                         delay(10)
                         continue
@@ -105,6 +104,14 @@ class TunerEngine {
                     recent.addLast(result.frequency)
                     if (recent.size > MEDIAN_WINDOW) recent.removeFirst()
                     val smoothed = median(recent)
+                    if (BuildConfig.DEBUG) {
+                        Log.d(
+                            TAG,
+                            "rate=${capture.sampleRate} f=%.2f Hz conf=%.2f".format(
+                                smoothed, result.confidence
+                            ),
+                        )
+                    }
                     _pitch.value = PitchResult(smoothed, result.confidence)
                 }
             } finally {
@@ -121,7 +128,78 @@ class TunerEngine {
         _pitch.value = null
     }
 
-    private suspend fun expireIfSilent() {
+    /**
+     * Tries the unprocessed source first (cleanest signal for pitch detection),
+     * then the normal microphone; each with the supported rates and both PCM
+     * float and 16-bit encodings.
+     */
+    @SuppressLint("MissingPermission")
+    private fun openCapture(): Capture? {
+        val sources = intArrayOf(
+            MediaRecorder.AudioSource.UNPROCESSED,
+            MediaRecorder.AudioSource.MIC,
+        )
+        for (source in sources) {
+            for (rate in CANDIDATE_RATES) {
+                for (floatRead in booleanArrayOf(true, false)) {
+                    val encoding = if (floatRead) {
+                        AudioFormat.ENCODING_PCM_FLOAT
+                    } else {
+                        AudioFormat.ENCODING_PCM_16BIT
+                    }
+                    val minBuffer = AudioRecord.getMinBufferSize(
+                        rate,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        encoding,
+                    )
+                    if (minBuffer <= 0) continue
+
+                    val record = try {
+                        AudioRecord(
+                            source,
+                            rate,
+                            AudioFormat.CHANNEL_IN_MONO,
+                            encoding,
+                            maxOf(minBuffer * 2, FRAME_SIZE * 4),
+                        )
+                    } catch (t: Throwable) {
+                        null
+                    } ?: continue
+
+                    if (record.state == AudioRecord.STATE_INITIALIZED) {
+                        return Capture(record, rate, floatRead)
+                    }
+                    record.release()
+                }
+            }
+        }
+        return null
+    }
+
+    private fun readFrame(capture: Capture, frame: FloatArray, shorts: ShortArray): Int {
+        var read = 0
+        if (capture.floatRead) {
+            while (read < frame.size) {
+                val n = capture.record.read(
+                    frame, read, frame.size - read, AudioRecord.READ_BLOCKING
+                )
+                if (n <= 0) break
+                read += n
+            }
+        } else {
+            while (read < frame.size) {
+                val n = capture.record.read(
+                    shorts, read, frame.size - read, AudioRecord.READ_BLOCKING
+                )
+                if (n <= 0) break
+                read += n
+            }
+            for (i in 0 until read) frame[i] = shorts[i] / 32768f
+        }
+        return read
+    }
+
+    private fun expireIfSilent() {
         if (_pitch.value != null &&
             System.currentTimeMillis() - lastVoiceMs > SILENCE_TIMEOUT_MS
         ) {

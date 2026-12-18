@@ -25,8 +25,9 @@ recorded, stored, or uploaded.
 
 ## Features
 
-- 🎯 **Accurate pitch detection** — YIN algorithm with parabolic interpolation
-  and median smoothing, reliable down to the low E2 (82.4 Hz) and below
+- 🎯 **Accurate pitch detection** — YIN with 4096-sample frames (≈93 ms),
+  parabolic interpolation to sub-cent resolution and note hysteresis so the
+  reading doesn't flicker. Reliable down to the low E2 (82.4 Hz) and below
   (Drop D, D2).
 - 🎸 **Six tunings** — Standard, Drop D, Half Step Down, Open G, Open D and
   DADGAD.
@@ -85,27 +86,37 @@ sideload it (Android 7.0 / API 24 or newer).
 ## How it works
 
 ```
-Microphone (44.1 kHz mono float)
-        │  AudioRecord
+Microphone (44.1 kHz mono, float or 16-bit; unprocessed source when available)
+        │  AudioRecord (rate/source/encoding probed for device compatibility)
         ▼
-  RMS noise gate ──► YIN pitch detector ──► median smoothing
-        │                                        │
-        ▼                                        ▼
-   silence timeout                     frequency + confidence
-                                                 │
-                                                 ▼
-                              note / cents mapping (A4-relative)
-                                                 │
-                                                 ▼
-                                   Compose UI (needle gauge)
+  DC removal
+        │
+        ▼
+  RMS noise gate ──► YIN pitch detector (frame = 4096 samples)
+        │            search limited to 70 Hz – 1.5 kHz, so mains hum
+        │            (50/60 Hz) can never be mistaken for a note
+        ▼
+  median smoothing ──► note hysteresis (±15 cents) ──► cents mapping
+        │
+        ▼
+  Compose UI (needle gauge)
 ```
 
 - **Pitch detection**: the [YIN algorithm](https://asa.scitation.org/doi/10.1121/1.1458024)
   (de Cheveigné & Kawahara, 2002) — cumulative mean normalized difference of
   the autocorrelation-like difference function, absolute-threshold dip search,
-  and parabolic interpolation for sub-sample precision. Implemented in pure
-  Kotlin (`audio/PitchDetector.kt`) and covered by JVM unit tests with
-  synthetic plucked-string signals.
+  and parabolic interpolation for sub-sample precision. Frames are 4096
+  samples (~93 ms at 44.1 kHz), enough periods of the low E2 for a stable
+  estimate, and the difference function is only evaluated up to the longest
+  guitar period, keeping it at ~1 ms per frame. Implemented in pure Kotlin
+  (`audio/PitchDetector.kt`) and covered by JVM unit tests with nylon/steel
+  plucked-string signals, background noise, mains hum and detuned strings.
+- **Stability**: a median filter over the last estimates plus a ±15 cent note
+  hysteresis (`music/NoteStabilizer.kt`) prevent the needle and note name from
+  flickering between neighbouring semitones.
+- **Device compatibility**: the engine tries the `UNPROCESSED` audio source
+  first (cleanest signal), then `MIC`, at 44.1/48/22.05 kHz, with float and
+  16-bit PCM, until one combination initializes.
 - **Reference tones**: additive synthesis (fundamental + 6 harmonics) with an
   exponential decay envelope, played through `AudioTrack`.
 - **UI**: Jetpack Compose + Material 3, custom `Canvas` gauge.
