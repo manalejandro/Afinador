@@ -18,8 +18,10 @@ import kotlin.math.sin
 class EndToEndTuningTest {
 
     private val fs = 44100
-    private val detector = PitchDetector(fs)
     private val frame = 4096
+
+    /** Fresh detector per signal: the anti-rumble filter is streaming. */
+    private fun detect(samples: FloatArray) = PitchDetector(fs).detect(samples)
 
     private fun sustained(frequency: Float): FloatArray {
         val random = java.util.Random(3)
@@ -49,7 +51,7 @@ class EndToEndTuningTest {
 
                 // Three consecutive frames, median smoothed like the engine.
                 val readings = listOf(0, 2048, 4096).mapNotNull { offset ->
-                    detector.detect(signal.copyOfRange(offset, offset + frame))?.frequency
+                    detect(signal.copyOfRange(offset, offset + frame))?.frequency
                 }
                 assertTrue("Too few readings for $midi/$targetCents", readings.size >= 2)
                 val median = readings.sorted()[readings.size / 2]
@@ -76,7 +78,7 @@ class EndToEndTuningTest {
         // A string within ±5 cents must be reported as in tune.
         val frequency = NoteUtils.midiToFrequency(45) * 2f.pow(3f / 1200f)
         val signal = sustained(frequency)
-        val reading = detector.detect(signal.copyOfRange(0, frame))?.frequency
+        val reading = detect(signal.copyOfRange(0, frame))?.frequency
         val cents = NoteUtils.centsOff(reading!!, NoteUtils.midiToFrequency(45))
         assertTrue("Expected in-tune reading, got $cents cents", Math.abs(cents) <= 5f)
     }
@@ -147,7 +149,7 @@ class EndToEndTuningTest {
             val nominal = NoteUtils.midiToFrequency(midi)
             val signal = karplusStrong(nominal)
             val readings = listOf(4410, 13230, 22050).mapNotNull { offset ->
-                detector.detect(signal.copyOfRange(offset, offset + frame))?.frequency
+                detect(signal.copyOfRange(offset, offset + frame))?.frequency
             }
             assertTrue("Too few readings for MIDI $midi", readings.size >= 2)
             val median = readings.sorted()[readings.size / 2]

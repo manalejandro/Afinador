@@ -49,6 +49,7 @@ class TunerEngine {
         /** Hold the last note briefly so the needle does not blink between plucks. */
         private const val SILENCE_TIMEOUT_MS = 1200L
         private const val MEDIAN_WINDOW = 3
+        private const val SMOOTHING_ALPHA = 0.4f
     }
 
     private data class Capture(
@@ -59,6 +60,14 @@ class TunerEngine {
 
     private val _pitch = MutableStateFlow<PitchResult?>(null)
     val pitch: StateFlow<PitchResult?> = _pitch.asStateFlow()
+
+    /** Frequencies of the strings currently being tuned (for subharmonic rescue). */
+    @Volatile
+    private var targets: FloatArray = FloatArray(0)
+
+    fun setTargets(frequencies: FloatArray) {
+        targets = frequencies
+    }
 
     private var job: Job? = null
     private var lastVoiceMs = 0L
@@ -79,6 +88,8 @@ class TunerEngine {
             val frame = FloatArray(FRAME_SIZE)
             val shortBuffer = ShortArray(FRAME_SIZE)
             val recent = ArrayDeque<Float>(MEDIAN_WINDOW)
+            var lastRms = 0f
+            var smoothed = 0f
 
             try {
                 record.startRecording()
@@ -90,20 +101,38 @@ class TunerEngine {
                     }
 
                     if (rms(frame) < RMS_GATE) {
-                        expireIfSilent()
+                        lastRms = 0f
+                        if (expireIfSilent()) smoothed = 0f
                         continue
                     }
 
-                    val result = detector.detect(frame)
+                    // Right after the pluck the string is briefly sharp. Skip
+                    // the attack frame so the median is built from the settled
+                    // note instead of the transient.
+                    val level = rms(frame)
+                    if (lastRms > 0f && level > lastRms * 4f) {
+                        lastRms = level
+                        continue
+                    }
+                    lastRms = if (lastRms == 0f) level else 0.8f * lastRms + 0.2f * level
+
+                    val result = detector.detect(frame, targets)
                     if (result == null || result.confidence < MIN_CONFIDENCE) {
-                        expireIfSilent()
+                        if (expireIfSilent()) smoothed = 0f
                         continue
                     }
 
                     lastVoiceMs = System.currentTimeMillis()
                     recent.addLast(result.frequency)
                     if (recent.size > MEDIAN_WINDOW) recent.removeFirst()
-                    val smoothed = median(recent)
+                    val medianValue = median(recent)
+                    // Median kills single-frame outliers; the EMA keeps the
+                    // needle from flickering green/yellow around the ±5 zone.
+                    smoothed = if (smoothed == 0f) {
+                        medianValue
+                    } else {
+                        smoothed + SMOOTHING_ALPHA * (medianValue - smoothed)
+                    }
                     if (BuildConfig.DEBUG) {
                         Log.d(
                             TAG,
@@ -199,12 +228,14 @@ class TunerEngine {
         return read
     }
 
-    private fun expireIfSilent() {
+    private fun expireIfSilent(): Boolean {
         if (_pitch.value != null &&
             System.currentTimeMillis() - lastVoiceMs > SILENCE_TIMEOUT_MS
         ) {
             _pitch.value = null
+            return true
         }
+        return false
     }
 
     private fun rms(samples: FloatArray): Float {

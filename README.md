@@ -25,10 +25,15 @@ recorded, stored, or uploaded.
 
 ## Features
 
-- 🎯 **Accurate pitch detection** — YIN with 4096-sample frames (≈93 ms),
-  parabolic interpolation to sub-cent resolution and note hysteresis so the
-  reading doesn't flicker. Reliable down to the low E2 (82.4 Hz) and below
-  (Drop D, D2).
+- 🎯 **Accurate pitch detection** — YIN with anti-rumble filtering, 4096-sample
+  frames (≈93 ms), multi-cycle refinement and sub-cent resolution. Weak
+  fundamentals are rescued spectrally, so the high E can't be reported as the
+  A string below it. The needle is smoothed (median + EMA) so it settles in the
+  green zone instead of flickering at its edge.
+- 🔬 **Subharmonic protection** — when a reading is an exact 2×/3×/4× fraction
+  of a string target and the spectrum supports the target, the pitch is scaled
+  back up (body resonances and phone-mic roll-off otherwise pull low notes
+  down). Pluck transients are skipped.
 - 🎸 **Six tunings** — Standard, Drop D, Half Step Down, Open G, Open D and
   DADGAD.
 - 🔄 **Auto & Manual modes** — Auto recognises which string you plucked
@@ -92,17 +97,14 @@ sideload it (Android 7.0 / API 24 or newer).
 Microphone (44.1 kHz mono, float or 16-bit; unprocessed source when available)
         │  AudioRecord (rate/source/encoding probed for device compatibility)
         ▼
-  DC removal
+  streaming 60 Hz high-pass (no per-frame transients)
         │
         ▼
-  RMS noise gate ──► YIN pitch detector (frame = 4096 samples)
-        │            search limited to 70 Hz – 1.5 kHz, so mains hum
-        │            (50/60 Hz) can never be mistaken for a note
+  RMS gate + attack skip ──► YIN (frame = 4096, search 70 Hz – 1.5 kHz)
+        │                    + harmonic-support check at τ, τ/2, τ/3
+        │                    + target rescue (2×/3×/4× subharmonics)
         ▼
-  multi-period refinement ──► median smoothing
-        │
-        ▼
-  string matcher (auto) / manual target + ±15 cent note hysteresis
+  median + EMA smoothing ──► string matcher / hysteresis ──► cents
         │
         ▼
   Compose UI (needle gauge)
@@ -119,12 +121,17 @@ Microphone (44.1 kHz mono, float or 16-bit; unprocessed source when available)
   minima divided by their cycle count) before it reaches the UI. Implemented
   in pure Kotlin (`audio/PitchDetector.kt`) and covered by JVM unit tests with
   nylon/steel plucked-string signals, Karplus-Strong strings cross-checked
-  against an independent autocorrelation reference, background noise, mains
-  hum and detuned strings.
+  against an independent autocorrelation reference, body-resonance mixes,
+  background noise, mains hum and detuned strings.
+- **Subharmonic rescue**: a weak fundamental or the guitar's ~110 Hz body
+  resonance can make the detector lock one octave or a twelfth below the
+  played note (E4 reads as A2). Harmonic-support scoring plus the active
+  tuning's string frequencies (`detect(frame, targets)`) detect and rescale
+  those readings, keeping the precision of the clean lower dip.
 - **String matching**: `music/TuningMatcher.kt` maps the reading onto the
-  nearest string, folding octave-high readings (weak fundamental) back onto
-  the string that produced them, so auto mode always shows the string you are
-  actually playing.
+  nearest string, folding octave-high readings back onto the string that
+  produced them, so auto mode always shows the string you are actually
+  playing.
 - **Stability**: a median filter over the last estimates plus a ±15 cent note
   hysteresis (`music/NoteStabilizer.kt`) prevent the needle and note name from
   flickering between neighbouring semitones.

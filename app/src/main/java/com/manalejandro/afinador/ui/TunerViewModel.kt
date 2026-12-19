@@ -64,6 +64,10 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
     )
     private val permission = MutableStateFlow(false)
 
+    init {
+        updateTargets()
+    }
+
     private data class Settings(
         val tuning: Tuning,
         val mode: TunerMode,
@@ -165,6 +169,7 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
     fun setTuning(tuning: Tuning) {
         settings.value = settings.value.copy(tuning = tuning)
         prefs.edit().putString(KEY_TUNING, tuning.id).apply()
+        updateTargets()
     }
 
     fun setMode(mode: TunerMode) {
@@ -186,6 +191,13 @@ class TunerViewModel(application: Application) : AndroidViewModel(application) {
         val clamped = a4.coerceIn(MIN_A4, MAX_A4)
         settings.value = settings.value.copy(a4 = clamped)
         prefs.edit().putFloat(KEY_A4, clamped).apply()
+        updateTargets()
+    }
+
+    /** Keeps the engine's subharmonic rescue in sync with the active tuning. */
+    private fun updateTargets() {
+        val s = settings.value
+        engine.setTargets(s.tuning.strings.map { it.frequency(s.a4) }.toFloatArray())
     }
 
     /** Plays the reference tone of the targeted (or currently detected) string. */
