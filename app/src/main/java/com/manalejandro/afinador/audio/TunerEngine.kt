@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
@@ -81,15 +82,25 @@ class TunerEngine {
     fun start(scope: CoroutineScope) {
         if (isRunning) return
         job = scope.launch(Dispatchers.IO) {
+            val openedAt = System.currentTimeMillis()
             val capture = openCapture() ?: return@launch
             val record = capture.record
             val detector = PitchDetector(capture.sampleRate)
+            if (BuildConfig.DEBUG) {
+                Log.d(
+                    TAG,
+                    "capture opened in ${System.currentTimeMillis() - openedAt} ms " +
+                        "(rate=${capture.sampleRate}, float=${capture.floatRead})",
+                )
+            }
 
             val frame = FloatArray(FRAME_SIZE)
             val shortBuffer = ShortArray(FRAME_SIZE)
             val recent = ArrayDeque<Float>(MEDIAN_WINDOW)
             var lastRms = 0f
             var smoothed = 0f
+            var firstFrameAt = 0L
+            var firstPitchAt = 0L
 
             try {
                 record.startRecording()
@@ -99,6 +110,12 @@ class TunerEngine {
                         delay(10)
                         continue
                     }
+                    if (firstFrameAt == 0L) {
+                        firstFrameAt = System.currentTimeMillis()
+                        if (BuildConfig.DEBUG) {
+                            Log.d(TAG, "first frame after ${firstFrameAt - openedAt} ms")
+                        }
+                    }
 
                     if (rms(frame) < RMS_GATE) {
                         lastRms = 0f
@@ -106,15 +123,14 @@ class TunerEngine {
                         continue
                     }
 
-                    // Right after the pluck the string is briefly sharp. Skip
-                    // the attack frame so the median is built from the settled
-                    // note instead of the transient.
+                    // Right after the pluck the string is briefly sharp. Always skip the
+                    // onset frame (the first loud frame after silence, or a sudden
+                    // 4x jump) so the median is built from the settled note.
                     val level = rms(frame)
-                    if (lastRms > 0f && level > lastRms * 4f) {
-                        lastRms = level
-                        continue
-                    }
+                    val jump = lastRms > 0f && level > lastRms * 4f
+                    val onset = lastRms == 0f || jump
                     lastRms = if (lastRms == 0f) level else 0.8f * lastRms + 0.2f * level
+                    if (onset) continue
 
                     val result = detector.detect(frame, targets)
                     if (result == null || result.confidence < MIN_CONFIDENCE) {
@@ -123,17 +139,31 @@ class TunerEngine {
                     }
 
                     lastVoiceMs = System.currentTimeMillis()
-                    recent.addLast(result.frequency)
-                    if (recent.size > MEDIAN_WINDOW) recent.removeFirst()
-                    val medianValue = median(recent)
-                    // Median kills single-frame outliers; the EMA keeps the
-                    // needle from flickering green/yellow around the ±5 zone.
-                    smoothed = if (smoothed == 0f) {
-                        medianValue
+                    // A jump of more than ~85 cents means a different string
+                    // (or a subharmonic rescue): snap to it instead of letting
+                    // the median/EMA glide through wrong intermediate notes.
+                    val isJump = smoothed > 0f &&
+                        abs(result.frequency - smoothed) > smoothed * 0.05f
+                    if (isJump) {
+                        recent.clear()
+                        smoothed = result.frequency
                     } else {
-                        smoothed + SMOOTHING_ALPHA * (medianValue - smoothed)
+                        recent.addLast(result.frequency)
+                        if (recent.size > MEDIAN_WINDOW) recent.removeFirst()
+                        val medianValue = median(recent)
+                        // Median kills single-frame outliers; the EMA keeps the
+                        // needle from flickering green/yellow around the ±8 zone.
+                        smoothed = if (smoothed == 0f) {
+                            medianValue
+                        } else {
+                            smoothed + SMOOTHING_ALPHA * (medianValue - smoothed)
+                        }
                     }
                     if (BuildConfig.DEBUG) {
+                        if (firstPitchAt == 0L) {
+                            firstPitchAt = System.currentTimeMillis()
+                            Log.d(TAG, "first pitch after ${firstPitchAt - openedAt} ms")
+                        }
                         Log.d(
                             TAG,
                             "rate=${capture.sampleRate} f=%.2f Hz conf=%.2f".format(

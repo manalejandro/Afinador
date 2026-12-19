@@ -138,7 +138,10 @@ Microphone (44.1 kHz mono, float or 16-bit; unprocessed source when available)
   playing.
 - **Stability**: a median filter over the last estimates plus a ±15 cent note
   hysteresis (`music/NoteStabilizer.kt`) prevent the needle and note name from
-  flickering between neighbouring semitones.
+  flickering between neighbouring semitones. The pluck-attack frame is skipped
+  (the string is briefly sharp), and a jump of more than ~85 cents snaps the
+  smoother, so changing strings shows the new note immediately instead of
+  gliding through wrong intermediate values.
 - **Device compatibility**: the engine tries the `UNPROCESSED` audio source
   first (cleanest signal), then `MIC`, at 44.1/48/22.05 kHz, with float and
   16-bit PCM, until one combination initializes.

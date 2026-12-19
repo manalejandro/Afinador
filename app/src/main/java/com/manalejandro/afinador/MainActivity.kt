@@ -1,11 +1,14 @@
 package com.manalejandro.afinador
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.core.content.ContextCompat
 import com.manalejandro.afinador.ui.TunerScreen
 import com.manalejandro.afinador.ui.TunerViewModel
 import com.manalejandro.afinador.ui.theme.AfinadorTheme
@@ -17,6 +20,13 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        // Start listening as early as possible instead of waiting for the
+        // first composition to report the permission result.
+        val granted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        viewModel.onPermissionResult(granted)
         setContent {
             AfinadorTheme {
                 TunerScreen(viewModel)
