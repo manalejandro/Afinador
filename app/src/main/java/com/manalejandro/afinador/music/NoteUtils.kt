@@ -16,8 +16,11 @@ object NoteUtils {
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"
     )
 
-    /** Number of cents considered "in tune". */
-    const val IN_TUNE_CENTS = 5f
+    /** Number of cents considered "in tune" (green zone). */
+    const val IN_TUNE_CENTS = 8f
+
+    /** Once in tune, the needle stays green until this deviation (hysteresis). */
+    const val IN_TUNE_EXIT_CENTS = 12f
 
     /** Returns the (fractional) MIDI note number for a frequency. */
     fun frequencyToMidi(frequency: Float, a4: Float = DEFAULT_A4): Float =

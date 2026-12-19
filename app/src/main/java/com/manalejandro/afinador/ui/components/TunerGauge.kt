@@ -73,8 +73,8 @@ fun TunerGauge(
             style = Stroke(width = strokeWidth, cap = StrokeCap.Round),
         )
 
-        // In-tune zone (±5 cents).
-        val zoneSweep = 5f / 50f * 90f
+        // In-tune zone (±8 cents, with hysteresis).
+        val zoneSweep = 8f / 50f * 90f
         drawArc(
             color = TunerGreen.copy(alpha = 0.35f),
             startAngle = 270f - zoneSweep,

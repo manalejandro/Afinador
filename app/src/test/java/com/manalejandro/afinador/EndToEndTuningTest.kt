@@ -75,12 +75,12 @@ class EndToEndTuningTest {
 
     @Test
     fun inTuneZoneMatchesTheUiThreshold() {
-        // A string within ±5 cents must be reported as in tune.
+        // A string within the green zone (±8 cents) must be reported as in tune.
         val frequency = NoteUtils.midiToFrequency(45) * 2f.pow(3f / 1200f)
         val signal = sustained(frequency)
         val reading = detect(signal.copyOfRange(0, frame))?.frequency
         val cents = NoteUtils.centsOff(reading!!, NoteUtils.midiToFrequency(45))
-        assertTrue("Expected in-tune reading, got $cents cents", Math.abs(cents) <= 5f)
+        assertTrue("Expected in-tune reading, got $cents cents", Math.abs(cents) <= 8f)
     }
 
     /** Karplus-Strong plucked string with a noisy excitation and decay. */

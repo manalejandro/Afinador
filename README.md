@@ -44,8 +44,12 @@ recorded, stored, or uploaded.
   synthesized plucked-string tone for tuning by ear.
 - 🎚️ **A4 calibration** — adjustable reference pitch from 430 to 450 Hz,
   always visible in the header (amber when it isn't 440).
-- 📊 **Cents gauge** — ±50 cents needle with a green "in tune" zone (±5 cents)
-  and clear *too low / too high* guidance.
+- 📊 **Cents gauge** — ±50 cents needle with a green "in tune" zone (±8 cents,
+  with hysteresis to ±12 so it doesn't flicker) and clear *too low / too high*
+  guidance.
+- 🎛️ **Fine calibration** — ±10 cent offset in settings, to align every reading
+  with another tuner or a reference instrument if you notice a constant
+  difference.
 - 🌗 **Warm amber & walnut theme** — light and dark, edge-to-edge, no ads, no
   tracking, no network permission.
 - 💾 Remembers your tuning, mode and calibration between sessions.
@@ -77,7 +81,7 @@ sideload it (Android 7.0 / API 24 or newer).
 3. Pluck a string. The gauge shows the deviation in cents:
    - needle left of center → **too low**, tighten the string;
    - needle right of center → **too high**, loosen the string;
-   - green needle & note → **in tune** (within ±5 cents).
+   - green needle & note → **in tune** (within ±8 cents).
 4. Tap a string button to target it manually and hear its reference tone.
 
 ### Supported tunings

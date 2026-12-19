@@ -95,13 +95,20 @@ fun TunerScreen(viewModel: TunerViewModel) {
                 },
                 actions = {
                     TextButton(onClick = { showSettings = true }) {
+                        val customized = state.a4.roundToInt() != NoteUtils.DEFAULT_A4.toInt() ||
+                            state.offsetCents != 0
                         Text(
-                            text = stringResource(
-                                R.string.a4_chip,
-                                state.a4.roundToInt(),
-                            ),
+                            text = if (state.offsetCents != 0) {
+                                stringResource(
+                                    R.string.a4_chip_offset,
+                                    state.a4.roundToInt(),
+                                    state.offsetCents,
+                                )
+                            } else {
+                                stringResource(R.string.a4_chip, state.a4.roundToInt())
+                            },
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (state.a4.roundToInt() != NoteUtils.DEFAULT_A4.toInt()) {
+                            color = if (customized) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -211,7 +218,9 @@ fun TunerScreen(viewModel: TunerViewModel) {
         ModalBottomSheet(onDismissRequest = { showSettings = false }) {
             SettingsSheet(
                 a4 = state.a4,
+                offsetCents = state.offsetCents,
                 onA4Change = { viewModel.setA4(it) },
+                onOffsetChange = { viewModel.setOffsetCents(it) },
             )
         }
     }
@@ -316,7 +325,7 @@ private fun NoteDisplay(state: TunerUiState) {
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = if (abs(detected.cents) <= NoteUtils.IN_TUNE_CENTS) {
+                text = if (detected.inTune) {
                     stringResource(R.string.in_tune)
                 } else {
                     String.format(Locale.US, "%+.0f cents", detected.cents)
@@ -397,7 +406,12 @@ private fun StringRow(state: TunerUiState, onSelect: (Int) -> Unit) {
 }
 
 @Composable
-private fun SettingsSheet(a4: Float, onA4Change: (Float) -> Unit) {
+private fun SettingsSheet(
+    a4: Float,
+    offsetCents: Int,
+    onA4Change: (Float) -> Unit,
+    onOffsetChange: (Int) -> Unit,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -425,9 +439,32 @@ private fun SettingsSheet(a4: Float, onA4Change: (Float) -> Unit) {
             valueRange = TunerViewModel.MIN_A4..TunerViewModel.MAX_A4,
             steps = (TunerViewModel.MAX_A4 - TunerViewModel.MIN_A4).toInt() - 1,
         )
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = stringResource(R.string.fine_offset, offsetCents),
+            style = MaterialTheme.typography.bodyLarge,
+        )
+        Text(
+            text = stringResource(R.string.fine_offset_hint),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = { onA4Change(NoteUtils.DEFAULT_A4) }) {
-            Text(stringResource(R.string.reset_to_440))
+        Slider(
+            value = offsetCents.toFloat(),
+            onValueChange = { onOffsetChange(it.roundToInt()) },
+            valueRange = -TunerViewModel.MAX_OFFSET_CENTS.toFloat()..
+                TunerViewModel.MAX_OFFSET_CENTS.toFloat(),
+            steps = TunerViewModel.MAX_OFFSET_CENTS * 2 - 1,
+        )
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = {
+                onA4Change(NoteUtils.DEFAULT_A4)
+                onOffsetChange(0)
+            }
+        ) {
+            Text(stringResource(R.string.reset_calibration))
         }
     }
 }
