@@ -16,7 +16,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 import kotlin.math.sqrt
 
 /**
@@ -49,8 +48,6 @@ class TunerEngine {
 
         /** Hold the last note briefly so the needle does not blink between plucks. */
         private const val SILENCE_TIMEOUT_MS = 1200L
-        private const val MEDIAN_WINDOW = 3
-        private const val SMOOTHING_ALPHA = 0.4f
     }
 
     private data class Capture(
@@ -96,9 +93,8 @@ class TunerEngine {
 
             val frame = FloatArray(FRAME_SIZE)
             val shortBuffer = ShortArray(FRAME_SIZE)
-            val recent = ArrayDeque<Float>(MEDIAN_WINDOW)
+            val tracker = PitchTracker(minConfidence = MIN_CONFIDENCE)
             var lastRms = 0f
-            var smoothed = 0f
             var firstFrameAt = 0L
             var firstPitchAt = 0L
 
@@ -117,47 +113,35 @@ class TunerEngine {
                         }
                     }
 
-                    if (rms(frame) < RMS_GATE) {
+                    val level = rms(frame)
+                    if (level < RMS_GATE) {
                         lastRms = 0f
-                        if (expireIfSilent()) smoothed = 0f
+                        tracker.onSilence()
+                        expireIfSilent()
                         continue
                     }
 
-                    // Right after the pluck the string is briefly sharp. Always skip the
+                    // Right after the pluck the string is briefly sharp. Skip the
                     // onset frame (the first loud frame after silence, or a sudden
-                    // 4x jump) so the median is built from the settled note.
-                    val level = rms(frame)
+                    // 4x jump) and let the tracker wait for the attack to settle.
                     val jump = lastRms > 0f && level > lastRms * 4f
                     val onset = lastRms == 0f || jump
                     lastRms = if (lastRms == 0f) level else 0.8f * lastRms + 0.2f * level
-                    if (onset) continue
-
-                    val result = detector.detect(frame, targets)
-                    if (result == null || result.confidence < MIN_CONFIDENCE) {
-                        if (expireIfSilent()) smoothed = 0f
+                    if (onset) {
+                        tracker.onOnset()
                         continue
                     }
 
-                    lastVoiceMs = System.currentTimeMillis()
-                    // A jump of more than ~85 cents means a different string
-                    // (or a subharmonic rescue): snap to it instead of letting
-                    // the median/EMA glide through wrong intermediate notes.
-                    val isJump = smoothed > 0f &&
-                        abs(result.frequency - smoothed) > smoothed * 0.05f
-                    if (isJump) {
-                        recent.clear()
-                        smoothed = result.frequency
-                    } else {
-                        recent.addLast(result.frequency)
-                        if (recent.size > MEDIAN_WINDOW) recent.removeFirst()
-                        val medianValue = median(recent)
-                        // Median kills single-frame outliers; the EMA keeps the
-                        // needle from flickering green/yellow around the ±8 zone.
-                        smoothed = if (smoothed == 0f) {
-                            medianValue
-                        } else {
-                            smoothed + SMOOTHING_ALPHA * (medianValue - smoothed)
-                        }
+                    val result = detector.detect(frame, targets)
+                    val confident = result != null && result.confidence >= MIN_CONFIDENCE
+                    if (confident) lastVoiceMs = System.currentTimeMillis()
+
+                    // The tracker waits out the sharp attack, then median+EMA
+                    // smooths the settled note and snaps on string changes.
+                    val smoothed = tracker.accept(result)
+                    if (smoothed == null) {
+                        if (!confident && expireIfSilent()) tracker.onSilence()
+                        continue
                     }
                     if (BuildConfig.DEBUG) {
                         if (firstPitchAt == 0L) {
@@ -167,11 +151,11 @@ class TunerEngine {
                         Log.d(
                             TAG,
                             "rate=${capture.sampleRate} f=%.2f Hz conf=%.2f".format(
-                                smoothed, result.confidence
+                                smoothed, result!!.confidence
                             ),
                         )
                     }
-                    _pitch.value = PitchResult(smoothed, result.confidence)
+                    _pitch.value = PitchResult(smoothed, result!!.confidence)
                 }
             } finally {
                 runCatching { record.stop() }
@@ -272,12 +256,5 @@ class TunerEngine {
         var sum = 0f
         for (s in samples) sum += s * s
         return sqrt(sum / samples.size)
-    }
-
-    private fun median(values: ArrayDeque<Float>): Float {
-        val sorted = values.sorted()
-        val mid = sorted.size / 2
-        return if (sorted.size % 2 == 1) sorted[mid]
-        else (sorted[mid - 1] + sorted[mid]) / 2f
     }
 }

@@ -274,4 +274,30 @@ class PitchDetectorTest {
         val cents = com.manalejandro.afinador.music.NoteUtils.centsOff(result!!.frequency, 82.41f)
         assertTrue("Low E read as ${result.frequency} Hz ($cents cents)", Math.abs(cents) < 20f)
     }
+
+    @Test
+    fun keepsHighEWithLoudSympatheticA2() {
+        // E4 with a weak fundamental and a fairly loud sympathetic A2 (110+220).
+        // E4 = 3 x 110, so YIN can slip to the A string; the subharmonic rescue
+        // must still recover the high E instead of reporting the 5th string.
+        val n = (sampleRate * 0.25f).toInt()
+        val random = java.util.Random(5)
+        val amps = floatArrayOf(0.12f, 0.5f, 0.25f, 0.12f, 0.08f)
+        val signal = FloatArray(n) { i ->
+            val t = i.toFloat() / sampleRate
+            var v = 0f
+            for (h in 1..5) {
+                val fh = 329.63f * h
+                v += amps[h - 1] * Math.exp(-t * h * 0.7).toFloat() *
+                    sin(2.0 * PI * fh * t).toFloat()
+            }
+            v += 0.25f * Math.exp(-t * 1.2).toFloat() * sin(2.0 * PI * 110.0 * t).toFloat()
+            v += 0.125f * Math.exp(-t * 1.5).toFloat() * sin(2.0 * PI * 220.0 * t).toFloat()
+            v * 0.15f + (random.nextFloat() * 2f - 1f) * 0.003f
+        }
+        val result = detect(signal, standardTargets())
+        assertNotNull("No pitch for E4 with sympathetic A2", result)
+        val cents = com.manalejandro.afinador.music.NoteUtils.centsOff(result!!.frequency, 329.63f)
+        assertTrue("E4 read as ${result.frequency} Hz ($cents cents)", Math.abs(cents) < 20f)
+    }
 }

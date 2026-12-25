@@ -28,8 +28,9 @@ recorded, stored, or uploaded.
 - 🎯 **Accurate pitch detection** — YIN with anti-rumble filtering, 4096-sample
   frames (≈93 ms), multi-cycle refinement and sub-cent resolution. Weak
   fundamentals are rescued spectrally, so the high E can't be reported as the
-  A string below it. The needle is smoothed (median + EMA) so it settles in the
-  green zone instead of flickering at its edge.
+  A string below it. After each pluck the lock-on waits out the briefly-sharp
+  attack, then the needle is smoothed (median + EMA) so it settles in the green
+  zone instead of flickering at its edge.
 - 🔬 **Subharmonic protection** — when a reading is an exact 2×/3×/4× fraction
   of a string target and the spectrum supports the target, the pitch is scaled
   back up (body resonances and phone-mic roll-off otherwise pull low notes
@@ -108,7 +109,7 @@ Microphone (44.1 kHz mono, float or 16-bit; unprocessed source when available)
         │                    + harmonic-support check at τ, τ/2, τ/3
         │                    + target rescue (2×/3×/4× subharmonics)
         ▼
-  median + EMA smoothing ──► string matcher / hysteresis ──► cents
+  attack-settle lock-on + median/EMA ──► string matcher / hysteresis ──► cents
         │
         ▼
   Compose UI (needle gauge)
@@ -136,12 +137,16 @@ Microphone (44.1 kHz mono, float or 16-bit; unprocessed source when available)
   nearest string, folding octave-high readings back onto the string that
   produced them, so auto mode always shows the string you are actually
   playing.
-- **Stability**: a median filter over the last estimates plus a ±15 cent note
-  hysteresis (`music/NoteStabilizer.kt`) prevent the needle and note name from
-  flickering between neighbouring semitones. The pluck-attack frame is skipped
-  (the string is briefly sharp), and a jump of more than ~85 cents snaps the
-  smoother, so changing strings shows the new note immediately instead of
-  gliding through wrong intermediate values.
+- **Stability**: after each pluck the tracker (`audio/PitchTracker.kt`) waits for
+  the pitch to stop drifting before it locks, because the string is briefly sharp
+  right after the attack (pick tension + bright inharmonic partials). Showing that
+  transient would sit "close but not green" and invite you to tune a note that is
+  about to drop on its own. Once settled, a median filter plus an EMA keep the
+  needle from flickering at the edge of the green zone, a ±15 cent note hysteresis
+  (`music/NoteStabilizer.kt`) stops the note name flickering between neighbouring
+  semitones, and a jump of more than ~85 cents snaps the smoother so changing
+  strings shows the new note immediately instead of gliding through wrong
+  intermediate values.
 - **Device compatibility**: the engine tries the `UNPROCESSED` audio source
   first (cleanest signal), then `MIC`, at 44.1/48/22.05 kHz, with float and
   16-bit PCM, until one combination initializes.

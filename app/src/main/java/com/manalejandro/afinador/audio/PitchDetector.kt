@@ -62,6 +62,15 @@ class PitchDetector(
 
         /** Number of harmonics used for the support check. */
         private const val SUPPORT_HARMONICS = 5
+
+        /**
+         * A subharmonic reading is rescued up to a string target only when the
+         * target's harmonic support exceeds the reading's by this factor. Kept
+         * low enough to recover the high E when a sympathetic A2 / body boom at
+         * 110 Hz competes with it (E4 = 3 x 110), yet high enough that a genuine
+         * low E is never scaled up onto the B/E strings above it.
+         */
+        private const val RESCUE_SUPPORT_FACTOR = 1.1f
     }
 
     private val minTau: Int = (sampleRate / MAX_FREQUENCY).toInt().coerceAtLeast(2)
@@ -192,7 +201,7 @@ class PitchDetector(
                     bestMultiplier = multiplier
                 }
             }
-            if (bestMultiplier > 0 && bestSupport > baseSupport * 1.3f) {
+            if (bestMultiplier > 0 && bestSupport > baseSupport * RESCUE_SUPPORT_FACTOR) {
                 frequency *= bestMultiplier
                 confidence = max(confidence, 0.9f)
             }
